@@ -63,7 +63,7 @@ jobs:
           kbuild=(O="$GITHUB_WORKSPACE/out" ARCH=arm64 LLVM=1 LLVM_IAS=1
                   CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu-
                   CROSS_COMPILE_COMPAT= KCFLAGS=-Wno-error=strict-prototypes
-                  DISABLE_WRAPPER=1)
+                  PRODUCT_BUILD_NX669J_S=true DISABLE_WRAPPER=1)
           make "${kbuild[@]}" "$defconfig"
           make "${kbuild[@]}" -j"$(nproc)" Image
           test -s "$GITHUB_WORKSPACE/out/arch/arm64/boot/Image"
@@ -83,7 +83,7 @@ jobs:
           kbuild=(O="$GITHUB_WORKSPACE/out" ARCH=arm64 LLVM=1 LLVM_IAS=1
                   CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu-
                   CROSS_COMPILE_COMPAT= KCFLAGS=-Wno-error=strict-prototypes
-                  DISABLE_WRAPPER=1)
+                  PRODUCT_BUILD_NX669J_S=true DISABLE_WRAPPER=1)
 
           make "${kbuild[@]}" -j"$(nproc)" modules
 
@@ -100,6 +100,12 @@ jobs:
           # incomplete; keep DTB failures from hiding the module artifacts.
           dtb_status=ok
           make "${kbuild[@]}" -j"$(nproc)" dtbs || dtb_status=failed
+          for dtb in lahaina-mtp.dtb lahaina-v2-mtp.dtb lahaina-v2.1-mtp.dtb; do
+            if [ ! -s "$GITHUB_WORKSPACE/out/arch/arm64/boot/dts/vendor/qcom/$dtb" ]; then
+              echo "missing expected DTB: $dtb" >&2
+              dtb_status=failed
+            fi
+          done
           if [ -d "$GITHUB_WORKSPACE/out/arch/arm64/boot/dts" ]; then
             tar -czf "$GITHUB_WORKSPACE/payload/nx669s-dtbs.tar.gz" \
               -C "$GITHUB_WORKSPACE/out/arch/arm64/boot/dts" .
@@ -115,6 +121,10 @@ jobs:
             echo "## modules"
             find "$GITHUB_WORKSPACE/modules" -name '*.ko' -printf '%f\n' | sort
           } > "$GITHUB_WORKSPACE/payload/manifest.txt"
+
+          if [ "$dtb_status" != ok ]; then
+            exit 1
+          fi
           PAYLOAD
 
       - name: Upload build log on failure
@@ -148,10 +158,10 @@ jobs:
           retention-days: 3
 
       - name: Upload kernel modules and DTBs
-        if: ${{ !cancelled() && steps.payload.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.payload.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nx669s-kernel-payload
           path: payload/
-          if-no-files-found: error
+          if-no-files-found: ignore
           retention-days: 3
