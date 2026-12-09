@@ -129,9 +129,19 @@ jobs:
               -C "$GITHUB_WORKSPACE/out/arch/arm64/boot/dts" .
           fi
 
+          # Full exported-symbol CRC table, so stock external modules
+          # (QCACLD, RMNet) can be checked against this exact kernel.
+          if [ -s "$GITHUB_WORKSPACE/out/Module.symvers" ]; then
+            cp "$GITHUB_WORKSPACE/out/Module.symvers" "$GITHUB_WORKSPACE/payload/Module.symvers"
+            symvers_status=ok
+          else
+            symvers_status=missing
+          fi
+
           release=$(cat "$GITHUB_WORKSPACE/out/include/config/kernel.release")
           {
             echo "kernel_release: $release"
+            echo "module_symvers: $symvers_status"
             echo "dtbs_status: $dtb_status"
             echo "overlay_dtbs_status: $overlay_status"
             echo "module_count: $(find "$GITHUB_WORKSPACE/modules" -name '*.ko' | wc -l)"
