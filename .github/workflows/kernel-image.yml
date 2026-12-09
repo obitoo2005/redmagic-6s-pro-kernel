@@ -46,11 +46,21 @@ jobs:
           defconfig=vendor/lahaina-qgki_defconfig
           cd nubia/msm-5.4
           test -f "arch/arm64/configs/$defconfig"
+
+          # Clang 12 rejects this leftover K&R-style definition under the
+          # kernel's -Werror=strict-prototypes.
+          sed -i 's/^void sys_show_edid_info()$/void sys_show_edid_info(void)/' \
+            techpack/display/nubiadp/nubia_dp_preference.c
+          grep -q '^void sys_show_edid_info(void)$' \
+            techpack/display/nubiadp/nubia_dp_preference.c
+
+          # Other legacy vendor code may also use K&R-style definitions. Keep
+          # that warning non-fatal for this smoke build.
           # This Kbuild derives Clang's target from CLANG_TRIPLE when CROSS_COMPILE is set.
           # An empty CROSS_COMPILE_COMPAT leaves the optional AArch32 vDSO off, as in V704.
           kbuild=(O="$GITHUB_WORKSPACE/out" ARCH=arm64 LLVM=1 LLVM_IAS=1
                   CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu-
-                  CROSS_COMPILE_COMPAT=)
+                  CROSS_COMPILE_COMPAT= KCFLAGS=-Wno-error=strict-prototypes)
           make "${kbuild[@]}" "$defconfig"
           make "${kbuild[@]}" -j"$(nproc)" Image
           test -s "$GITHUB_WORKSPACE/out/arch/arm64/boot/Image"
