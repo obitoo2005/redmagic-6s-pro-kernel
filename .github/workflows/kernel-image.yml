@@ -1,0 +1,85 @@
+name: Build NX669S kernel Image
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  kernel:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      NUBIA_COMMIT: 947866626e7cf81383f522f3150fd13a1278daf0
+      CLANG_COMMIT: 246e55fb1ef5190c1d19c9ce3ef8a77df7b8714e
+      CLANG_RELEASE: clang-r416183b
+
+    steps:
+      - name: Build ARM64 Image
+        id: build
+        shell: bash
+        run: |
+          bash -e -o pipefail <<'BUILD' 2>&1 | tee build.log
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc binutils-aarch64-linux-gnu bison build-essential flex libelf-dev libssl-dev libtinfo5
+
+          git init -q nubia
+          git -C nubia remote add origin https://github.com/ztemt/NX669S.git
+          git -C nubia fetch --depth=1 --no-tags origin "$NUBIA_COMMIT"
+          git -C nubia checkout --detach FETCH_HEAD
+          test "$(git -C nubia rev-parse HEAD)" = "$NUBIA_COMMIT"
+
+          clang_dir="$RUNNER_TEMP/$CLANG_RELEASE"
+          mkdir -p "$clang_dir"
+          clang_url="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/$CLANG_COMMIT/$CLANG_RELEASE.tar.gz"
+          curl --fail --silent --show-error --location --retry 2 --max-time 600 \
+            --output "$clang_dir.tar.gz" "$clang_url"
+          tar -xzf "$clang_dir.tar.gz" -C "$clang_dir"
+          rm "$clang_dir.tar.gz"
+          test -x "$clang_dir/bin/clang"
+          test -x "$clang_dir/bin/ld.lld"
+          export PATH="$clang_dir/bin:$PATH"
+          clang --version
+          ld.lld --version
+
+          defconfig=vendor/lahaina-qgki_defconfig
+          cd nubia/msm-5.4
+          test -f "arch/arm64/configs/$defconfig"
+          # This Kbuild derives Clang's target from CLANG_TRIPLE when CROSS_COMPILE is set.
+          # An empty CROSS_COMPILE_COMPAT leaves the optional AArch32 vDSO off, as in V704.
+          kbuild=(O="$GITHUB_WORKSPACE/out" ARCH=arm64 LLVM=1 LLVM_IAS=1
+                  CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu-
+                  CROSS_COMPILE_COMPAT=)
+          make "${kbuild[@]}" "$defconfig"
+          make "${kbuild[@]}" -j"$(nproc)" Image
+          test -s "$GITHUB_WORKSPACE/out/arch/arm64/boot/Image"
+          BUILD
+
+      - name: Upload build log on failure
+        if: ${{ failure() && steps.build.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nx669s-kernel-build-log
+          path: build.log
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload final kernel configuration
+        if: ${{ !cancelled() && hashFiles('out/.config') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nx669s-kernel-config
+          path: out/.config
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload kernel Image on success
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nx669s-kernel-image
+          path: out/arch/arm64/boot/Image
+          if-no-files-found: error
+          retention-days: 3
