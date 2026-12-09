@@ -63,6 +63,7 @@ jobs:
           kbuild=(O="$GITHUB_WORKSPACE/out" ARCH=arm64 LLVM=1 LLVM_IAS=1
                   CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu-
                   CROSS_COMPILE_COMPAT= KCFLAGS=-Wno-error=strict-prototypes
+                  LOCALVERSION=-gd9147d4b1b39
                   PRODUCT_BUILD_NX669J_S=true DISABLE_WRAPPER=1)
           make "${kbuild[@]}" "$defconfig"
           make "${kbuild[@]}" -j"$(nproc)" Image
@@ -83,6 +84,7 @@ jobs:
           kbuild=(O="$GITHUB_WORKSPACE/out" ARCH=arm64 LLVM=1 LLVM_IAS=1
                   CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu-
                   CROSS_COMPILE_COMPAT= KCFLAGS=-Wno-error=strict-prototypes
+                  LOCALVERSION=-gd9147d4b1b39
                   PRODUCT_BUILD_NX669J_S=true DISABLE_WRAPPER=1)
 
           make "${kbuild[@]}" -j"$(nproc)" modules
@@ -111,10 +113,27 @@ jobs:
               -C "$GITHUB_WORKSPACE/out/arch/arm64/boot/dts" .
           fi
 
+          # V704 uses DT_OVERLAY_SUPPORT=1: vendor_boot carries the overlay-base
+          # Lahaina/LahainaP trees, and dtbo carries the project overlays.
+          overlay_status=ok
+          make "${kbuild[@]}" -j"$(nproc)" CONFIG_BUILD_ARM64_DT_OVERLAY=y dtbs \
+            || overlay_status=failed
+          for dtb in lahaina.dtb lahaina-v2.dtb lahaina-v2.1.dtb lahainap.dtb; do
+            if [ ! -s "$GITHUB_WORKSPACE/out/arch/arm64/boot/dts/vendor/qcom/$dtb" ]; then
+              echo "missing overlay base DTB: $dtb" >&2
+              overlay_status=failed
+            fi
+          done
+          if [ -d "$GITHUB_WORKSPACE/out/arch/arm64/boot/dts" ]; then
+            tar -czf "$GITHUB_WORKSPACE/payload/nx669s-dtbs.tar.gz" \
+              -C "$GITHUB_WORKSPACE/out/arch/arm64/boot/dts" .
+          fi
+
           release=$(cat "$GITHUB_WORKSPACE/out/include/config/kernel.release")
           {
             echo "kernel_release: $release"
             echo "dtbs_status: $dtb_status"
+            echo "overlay_dtbs_status: $overlay_status"
             echo "module_count: $(find "$GITHUB_WORKSPACE/modules" -name '*.ko' | wc -l)"
             echo "dtb_count: $(find "$GITHUB_WORKSPACE/out/arch/arm64/boot/dts" \( -name '*.dtb' -o -name '*.dtbo' \) 2>/dev/null | wc -l)"
             echo
@@ -122,7 +141,7 @@ jobs:
             find "$GITHUB_WORKSPACE/modules" -name '*.ko' -printf '%f\n' | sort
           } > "$GITHUB_WORKSPACE/payload/manifest.txt"
 
-          if [ "$dtb_status" != ok ]; then
+          if [ "$dtb_status" != ok ] || [ "$overlay_status" != ok ]; then
             exit 1
           fi
           PAYLOAD
