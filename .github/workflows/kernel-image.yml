@@ -56,11 +56,14 @@ jobs:
 
           # Other legacy vendor code may also use K&R-style definitions. Keep
           # that warning non-fatal for this smoke build.
+          # Nubia's gcc-wrapper.py turns every other compiler warning into a
+          # hard error; bypass it so old vendor code can reach the link stage.
           # This Kbuild derives Clang's target from CLANG_TRIPLE when CROSS_COMPILE is set.
           # An empty CROSS_COMPILE_COMPAT leaves the optional AArch32 vDSO off, as in V704.
           kbuild=(O="$GITHUB_WORKSPACE/out" ARCH=arm64 LLVM=1 LLVM_IAS=1
                   CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu-
-                  CROSS_COMPILE_COMPAT= KCFLAGS=-Wno-error=strict-prototypes)
+                  CROSS_COMPILE_COMPAT= KCFLAGS=-Wno-error=strict-prototypes
+                  DISABLE_WRAPPER=1)
           make "${kbuild[@]}" "$defconfig"
           make "${kbuild[@]}" -j"$(nproc)" Image
           test -s "$GITHUB_WORKSPACE/out/arch/arm64/boot/Image"
