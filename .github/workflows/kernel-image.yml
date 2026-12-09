@@ -8,7 +8,7 @@ permissions: {}
 jobs:
   kernel:
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       NUBIA_COMMIT: 947866626e7cf81383f522f3150fd13a1278daf0
       CLANG_COMMIT: 246e55fb1ef5190c1d19c9ce3ef8a77df7b8714e
@@ -69,13 +69,63 @@ jobs:
           test -s "$GITHUB_WORKSPACE/out/arch/arm64/boot/Image"
           BUILD
 
+      - name: Build kernel modules and DTBs
+        id: payload
+        if: ${{ steps.build.outcome == 'success' }}
+        shell: bash
+        run: |
+          bash -e -o pipefail <<'PAYLOAD' 2>&1 | tee payload.log
+          export PATH="$RUNNER_TEMP/$CLANG_RELEASE/bin:$PATH"
+          clang --version
+          cd nubia/msm-5.4
+
+          # Reuse the same Kbuild variables and vendor patch as the Image build.
+          kbuild=(O="$GITHUB_WORKSPACE/out" ARCH=arm64 LLVM=1 LLVM_IAS=1
+                  CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu-
+                  CROSS_COMPILE_COMPAT= KCFLAGS=-Wno-error=strict-prototypes
+                  DISABLE_WRAPPER=1)
+
+          make "${kbuild[@]}" -j"$(nproc)" modules
+
+          rm -rf "$GITHUB_WORKSPACE/modules"
+          make "${kbuild[@]}" INSTALL_MOD_PATH="$GITHUB_WORKSPACE/modules" \
+            INSTALL_MOD_STRIP=1 DEPMOD=true modules_install
+          test -d "$GITHUB_WORKSPACE/modules/lib/modules"
+
+          mkdir -p "$GITHUB_WORKSPACE/payload"
+          tar -czf "$GITHUB_WORKSPACE/payload/nx669s-modules.tar.gz" \
+            -C "$GITHUB_WORKSPACE/modules" lib
+
+          # The stock DTBO remains the fallback if the vendor DTS wiring is
+          # incomplete; keep DTB failures from hiding the module artifacts.
+          dtb_status=ok
+          make "${kbuild[@]}" -j"$(nproc)" dtbs || dtb_status=failed
+          if [ -d "$GITHUB_WORKSPACE/out/arch/arm64/boot/dts" ]; then
+            tar -czf "$GITHUB_WORKSPACE/payload/nx669s-dtbs.tar.gz" \
+              -C "$GITHUB_WORKSPACE/out/arch/arm64/boot/dts" .
+          fi
+
+          release=$(cat "$GITHUB_WORKSPACE/out/include/config/kernel.release")
+          {
+            echo "kernel_release: $release"
+            echo "dtbs_status: $dtb_status"
+            echo "module_count: $(find "$GITHUB_WORKSPACE/modules" -name '*.ko' | wc -l)"
+            echo "dtb_count: $(find "$GITHUB_WORKSPACE/out/arch/arm64/boot/dts" \( -name '*.dtb' -o -name '*.dtbo' \) 2>/dev/null | wc -l)"
+            echo
+            echo "## modules"
+            find "$GITHUB_WORKSPACE/modules" -name '*.ko' -printf '%f\n' | sort
+          } > "$GITHUB_WORKSPACE/payload/manifest.txt"
+          PAYLOAD
+
       - name: Upload build log on failure
-        if: ${{ failure() && steps.build.outcome == 'failure' }}
+        if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nx669s-kernel-build-log
-          path: build.log
-          if-no-files-found: error
+          path: |
+            build.log
+            payload.log
+          if-no-files-found: ignore
           retention-days: 3
 
       - name: Upload final kernel configuration
@@ -94,5 +144,14 @@ jobs:
         with:
           name: nx669s-kernel-image
           path: out/arch/arm64/boot/Image
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload kernel modules and DTBs
+        if: ${{ !cancelled() && steps.payload.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nx669s-kernel-payload
+          path: payload/
           if-no-files-found: error
           retention-days: 3
